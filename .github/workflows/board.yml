@@ -22,7 +22,8 @@ jobs:
       - name: Read the public repository
         run: |
           python3 board.py
-          cp index.html board.css board.js site/
+          cp board.css board.js site/
+          sed -E "s/(board[.](css|js))/\1?v=$GITHUB_SHA/g" index.html > site/index.html
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-pages-artifact@v4
