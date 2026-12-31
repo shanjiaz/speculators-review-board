@@ -3,16 +3,18 @@ import json
 import re
 import subprocess
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 REPO = "vllm-project/speculators"
 BOT = 306213487
-CONTEXT = "SpeculatorsBot / Review"
+WAIT = timedelta(hours=24)
 ROOT = Path(__file__).resolve().parent
 SITE = ROOT / "site"
 ATTEST = re.compile(r"(?i)[-*]\s*\[x\]\s*I \(a human\) have written or reviewed")
-CI = ("buildkite/speculators", "quality-checks", "DCO", "link-checks")
+BUILD = ("buildkite/speculators", "quality-checks")
+DOCS = "docs/readthedocs.org:vllm-speculators"
+CI = (*BUILD, "DCO", "link-checks", DOCS)
 
 
 def gql(query, **fields):
@@ -101,17 +103,21 @@ def codeowners(prs):
     return result
 
 
-def ci_state(rollup):
+def ci_state(rollup, docs_only):
     contexts = (rollup or {}).get("contexts", {})
-    states = [c.get("conclusion") or c.get("state") or c.get("status")
-              for c in contexts.get("nodes", []) if (c.get("name") or c.get("context") or "").startswith(CI)]
-    if any(x in {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"} for x in states):
+    checks = [(c.get("name") or c.get("context") or "", c.get("conclusion") or c.get("state") or c.get("status"))
+              for c in contexts.get("nodes", [])]
+    checks = [(k, v) for k, v in checks if k.startswith(CI)]
+    if any(x in {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"}
+           for _, x in checks):
         return "Failing"
-    if not states or contexts.get("pageInfo", {}).get("hasNextPage"):
+    if not checks or contexts.get("pageInfo", {}).get("hasNextPage"):
         return "Unknown"
-    if any(x not in {"SUCCESS", "NEUTRAL", "SKIPPED"} for x in states):
+    if any(x not in {"SUCCESS", "NEUTRAL", "SKIPPED"} for _, x in checks):
         return "Running"
-    return "Passing" if "SUCCESS" in states else "Unknown"
+    if any(v == "SUCCESS" and (k.startswith(BUILD) or (docs_only and k == DOCS)) for k, v in checks):
+        return "Passing"
+    return "Limited"
 
 
 def rank(labels, wait, lines, ci):
@@ -122,13 +128,56 @@ def rank(labels, wait, lines, ci):
         return 0, "Release blocker or critical fix"
     if {"regression", "high-priority", "priority: high"} & labels:
         return 1, "Regression or high priority"
+    if "documentation" in labels:
+        return (3, "Documentation") if wait < 3 else (2, "Documentation awaiting review")
     if wait >= 7:
         return 1, "Waiting at least one week"
-    if "documentation" in labels and wait < 3:
-        return 3, "Documentation"
     if "bug" in labels and ci == "Passing" and lines <= 200:
         return 1, "Small fix with green checks"
     return 2, "Standard review"
+
+
+def evidence(pr, commit, ci, now):
+    """Infer from public evidence only. Never equate silence with a clean run."""
+    reviews = pr["reviews"]
+    threads = pr["reviewThreads"]
+    if any(c["pageInfo"]["hasNextPage"] for c in (reviews, threads)):
+        return "held", "Partial review history", None
+    bot = [r for r in reviews["nodes"] if (r["author"] or {}).get("databaseId") == BOT
+           and r["state"] not in ("DISMISSED", "PENDING")]
+    current = [r for r in bot if (r["commit"] or {}).get("oid") == pr["headRefOid"]]
+    ids, unresolved = set(), 0
+    for thread in threads["nodes"]:
+        comments = thread["comments"]["nodes"]
+        if not comments or (comments[0]["author"] or {}).get("databaseId") != BOT:
+            continue
+        ids.add((comments[0]["pullRequestReview"] or {}).get("databaseId"))
+        if not thread["isResolved"]:
+            unresolved += 1
+    if unresolved:
+        return "held", f"{unresolved} open bot thread" + ("s" if unresolved > 1 else ""), None
+    for review in bot:
+        body = re.sub(r"<sub>[^\n]*Review criteria: [^\n]*</sub>\s*$", "", review["body"]).strip()
+        if body or review["state"] == "CHANGES_REQUESTED":
+            return "waiting", "Review text to check" if review in current else "Earlier bot feedback", None
+        if review["databaseId"] not in ids:
+            return "waiting", "No linked bot thread", None
+    if current:
+        return "ready", "Bot threads resolved", max(r["submittedAt"] for r in current)
+    if ci != "Passing":
+        return "waiting", "Awaiting green CI", None
+    if pr["mergeable"] != "MERGEABLE":
+        return "waiting", "Checking mergeability", None
+    # A fresh review window starts on a new head, a force-push or a draft becoming ready.
+    dates = [pr["createdAt"], commit["committedDate"]]
+    dates.extend(e["createdAt"] for e in pr["timelineItems"]["nodes"] if e.get("createdAt"))
+    for check in commit["statusCheckRollup"]["contexts"]["nodes"]:
+        if check.get("startedAt") and (check.get("name") or "").startswith(CI):
+            dates.append(check["startedAt"])
+    eligible = max(map(datetime.fromisoformat, dates)) + WAIT
+    if now < eligible:
+        return "waiting", "24h review window", None
+    return "ready", "Inferred", eligible.isoformat(timespec="seconds")
 
 
 def classify(pr, rules, now):
@@ -140,50 +189,40 @@ def classify(pr, rules, now):
     commit = pr["commits"]["nodes"][-1]["commit"]
     if commit["oid"] != head:
         raise RuntimeError("Mismatched head")
-    gate = (commit.get("status") or {}).get("gate") or {}
-    trusted = ((gate.get("creator") or {}).get("databaseId") == BOT
-               and gate.get("context") == CONTEXT
-               and (gate.get("description") or "").startswith(f"PR #{pr['number']} "))
     reviews = [r for r in pr["latestReviews"]["nodes"] if (r["commit"] or {}).get("oid") == head]
-    bot = [r for r in reviews if (r["author"] or {}).get("databaseId") == BOT]
     labels = {label["name"].lower() for label in pr["labels"]["nodes"]}
-    ci = ci_state(commit["statusCheckRollup"])
+    docs_only = bool(paths) and all(path.startswith("docs/") or path.endswith((".md", ".rst")) for path in paths)
+    ci = ci_state(commit["statusCheckRollup"], docs_only)
     assigned = [a["login"] for a in pr["assignees"]["nodes"] if a["login"].lower() != author.lower()]
     reviewers = [r["author"]["login"] for r in reviews if (r["author"] or {}).get("login") in owners
                  and r["state"] in ("APPROVED", "COMMENTED", "CHANGES_REQUESTED")]
-    stage, reason = "waiting", "Awaiting bot pass"
-    priority = passed = None
+    stage, reason, eligible = evidence(pr, commit, ci, now)
+    basis = reason if stage == "ready" else None
+    priority = None
     if not ATTEST.search(re.sub(r"<!--.*?-->", "", pr["body"] or "", flags=re.S)):
         stage, reason = "held", "Human checkbox missing"
-    elif trusted and gate["state"] in ("FAILURE", "ERROR"):
-        stage, reason = "held", "Bot reported issues" if gate["state"] == "FAILURE" else "Bot run failed"
-    elif not trusted or gate["state"] != "SUCCESS":
-        if trusted and gate["state"] == "PENDING":
-            reason = "Bot running"
-        elif bot:
-            reason = "Bot commented"
-    elif any(r["submittedAt"] >= gate["createdAt"] for r in bot):
-        reason = "Newer bot feedback"
     elif len(paths) != pr["changedFiles"]:
         stage, reason = "held", "Incomplete file list"
     elif pr["mergeable"] == "CONFLICTING" or "needs-rebase" in labels:
         stage, reason = "held", "Needs rebase"
     elif ci == "Failing" or labels & {"quality-failed", "dco-failed"}:
         stage, reason = "held", "Checks failed"
-    elif pr["reviewDecision"] == "CHANGES_REQUESTED":
+    elif pr["reviewDecision"] == "CHANGES_REQUESTED" or any(r["state"] == "CHANGES_REQUESTED" for r in reviews):
         stage, reason = "held", "Changes requested"
-    elif pr["reviewDecision"] == "APPROVED":
+    elif pr["reviewDecision"] == "APPROVED" or (
+        pr["reviewDecision"] is None and any(r["state"] == "APPROVED" and (r["author"] or {}).get("login") in owners for r in reviews)
+    ):
         stage, reason = "reviewed", "Approved"
-    else:
-        passed = gate["createdAt"]
-        wait = (now - datetime.fromisoformat(passed)).days
+    elif stage == "ready":
+        wait = (now - datetime.fromisoformat(eligible)).days
         priority, reason = rank(labels, wait, pr["additions"] + pr["deletions"], ci)
         stage = "active" if assigned or reviewers else "ready"
     return dict(number=pr["number"], title=pr["title"], author=author, head=head,
                 opened=pr["createdAt"], updated=pr["updatedAt"], owners=owners,
                 claimed=sorted(set(assigned + reviewers)), files=pr["changedFiles"],
                 adds=pr["additions"], deletes=pr["deletions"], ci=ci, stage=stage,
-                priority=priority, reason=reason, passed=passed)
+                priority=priority, reason=reason, basis=basis if priority is not None else None,
+                eligible=eligible if priority is not None else None)
 
 
 def build():
@@ -192,7 +231,7 @@ def build():
     now = datetime.now(timezone.utc)
     rows = [classify(p, rules[p["baseRefOid"]], now) for p in prs]
     rows.sort(key=lambda r: (r["priority"] if r["priority"] is not None else 4,
-                            r["passed"] or "", -r["number"]))
+                            r["eligible"] or "", -r["number"]))
     return {"generated": now.isoformat(timespec="seconds"), "rows": rows}
 
 

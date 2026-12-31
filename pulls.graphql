@@ -1,7 +1,7 @@
 query Board($cursor: String) {
   repository(owner:"vllm-project", name:"speculators") {
     isPrivate
-    pullRequests(first:25, states:OPEN, after:$cursor, orderBy:{field:CREATED_AT, direction:DESC}) {
+    pullRequests(first:15, states:OPEN, after:$cursor, orderBy:{field:CREATED_AT, direction:DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title body isDraft createdAt updatedAt headRefOid baseRefOid
@@ -10,19 +10,33 @@ query Board($cursor: String) {
         labels(first:40) { nodes { name } }
         assignees(first:20) { nodes { login } }
         files(first:100) { nodes { path } pageInfo { hasNextPage endCursor } }
+        reviews(first:100, author:"speculatorsbot") {
+          pageInfo { hasNextPage }
+          nodes { databaseId author { ... on User { databaseId } } state submittedAt body commit { oid } }
+        }
+        reviewThreads(first:100) {
+          pageInfo { hasNextPage }
+          nodes { isResolved comments(first:1) { nodes {
+            author { ... on User { databaseId } } pullRequestReview { databaseId }
+          } } }
+        }
+        timelineItems(last:1, itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT,READY_FOR_REVIEW_EVENT]) {
+          nodes {
+            ... on ReadyForReviewEvent { createdAt }
+            ... on HeadRefForcePushedEvent { createdAt }
+          }
+        }
         latestReviews(first:50) { nodes {
           author { login ... on User { databaseId } }
           state submittedAt commit { oid }
         } }
         commits(last:1) { nodes { commit {
           oid
-          status { gate: context(name:"SpeculatorsBot / Review") {
-            context state description createdAt creator { login ... on User { databaseId } }
-          } }
+          committedDate
           statusCheckRollup { contexts(first:60) {
             pageInfo { hasNextPage }
             nodes {
-              ... on CheckRun { name conclusion status }
+              ... on CheckRun { name conclusion status startedAt }
               ... on StatusContext { context state }
             }
           } }

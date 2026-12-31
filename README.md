@@ -6,13 +6,16 @@ This independent repository reads public GitHub data. No code runs from pull req
 
 ## Readiness
 
-The board lists non-draft PRs. A PR enters the review queue only with an explicit success on its current head SHA, from the verified SpeculatorsBot account, for that PR number. A silent bot, a comment, an old pass or a label cannot clear the gate. Until the bot runner reports results, the Waiting view lets maintainers inspect pending work.
+The board reads existing SpeculatorsBot reviews and threads on GitHub. No bot or upstream integration is required. Drafts stay off the board. Each queue entry explains the evidence behind it.
 
-The human checklist must be ticked. Conflicts, failed checks and changes requested hold a cleared PR back. The Checks column summarizes visible Buildkite, DCO, quality and link checks. Always check GitHub before merging.
+- **Bot threads resolved** means the bot left only inline findings on the current commit and all its threads are resolved. Open bot threads block the PR even on older commits. Top-level feedback without a resolution signal stays in Waiting for clarification.
+- **Inferred** means the bot has no visible review on this commit, previous feedback is clear and the selected CI checks are green after a 24-hour review window. The timer starts at the latest of opening, head commit, force push, marking ready for review or a tracked check starting. A bot run may never have occurred. The badge makes no claim that the bot approved the code.
+
+The contributor's human-review checkbox must be checked. Merge conflicts, requested changes, incomplete file lists and failing checks hold the PR back. Checks cover Buildkite, DCO, quality, docs and link checks. Green requires a successful quality or Buildkite job, or a successful docs build for documentation-only changes. Limited means the available evidence is insufficient, for example a passing DCO check alone. Always check GitHub before merging.
 
 ## Review order
 
-Explicit P0 through P3 labels win. Critical or release blockers are P0. Regressions, high-priority items, week-old entries and small green bug fixes are P1. Ordinary reviews are P2. New documentation starts at P3. Within each level, earlier passes come first.
+Explicit P0 through P3 labels win. Critical or release blockers are P0. Regressions, high-priority items, week-old code changes and small green bug fixes are P1. Ordinary reviews are P2. Documentation starts at P3 and moves to P2 after three days. Within each level, earlier eligible entries come first.
 
 The last matching rule in the base commit's [CODEOWNERS](https://github.com/vllm-project/speculators/blob/main/.github/CODEOWNERS) wins per file. The board combines owners across files and removes the author. When no one matches, the PR stays visible for team triage. A non-author assignee or current owner review marks a PR in review. Human approval takes precedence.
 
@@ -28,20 +31,6 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 ```
 
 Actions builds and publishes the site on main updates, manual runs and a 15-minute schedule. GitHub may delay scheduled builds. The timestamp reflects the most recent successful snapshot. Refreshing the page reads the published snapshot.
-
-## Bot runner integration
-
-The board is read-only. The **trusted bot runner** must separately report a commit status named `SpeculatorsBot / Review` using the SpeculatorsBot account (GitHub user ID 306213487). Include the prefix `PR #<number> ` in the status description. This ties success to the PR as well as the head SHA. The account needs permission to write commit statuses on Speculators. Never give those credentials to Pages or a PR checkout.
-
-The operator can copy the reviewed `report.py` and `board.py` from a pinned revision into the trusted runner. With the bot's GitHub CLI session, call the helper before a review and again for its final result, passing the SHA captured at the beginning of the run.
-
-```sh
-python3 report.py "$PR_NUMBER" "$REVIEWED_SHA" started
-# After a completed review, set RESULT to clean, findings or error.
-python3 report.py "$PR_NUMBER" "$REVIEWED_SHA" "$RESULT"
-```
-
-Serialize runs per PR. Only report `clean` after a completed review that explicitly clears the change and confirms previous blocking feedback is addressed. Use `findings` for needed changes and `error` for failures. Never infer clearance from silence, skipped reviews or a run with no new findings. The existing [review format](https://github.com/vllm-project/speculators/blob/main/.claude/skills/pr-review/references/output.md) can legitimately produce no GitHub comment. This integration does not approve or merge PRs.
 
 ## Optional urgent Slack alerts
 

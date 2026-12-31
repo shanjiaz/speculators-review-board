@@ -18,7 +18,7 @@ def key(row):
 
 def select(rows, receipts):
     return [p for p in rows if p["stage"] == "ready" and p["priority"] in (0, 1)
-            and p["passed"] and not p["claimed"] and key(p) not in receipts][:10]
+            and p["eligible"] and not p["claimed"] and key(p) not in receipts][:10]
 
 
 def message(rows, mapping):
@@ -34,7 +34,7 @@ def message(rows, mapping):
             elif re.fullmatch(r"[A-Za-z0-9-]+", login):
                 owners.append(login)
         pr = int(row["number"])
-        text = f"*P{int(row['priority'])}*  <https://github.com/{REPO}/pull/{pr}|#{pr}>  " + (", ".join(owners) or "Team triage")
+        text = f"*P{int(row['priority'])}* · {row['basis']}  <https://github.com/{REPO}/pull/{pr}|#{pr}>  " + (", ".join(owners) or "Team triage")
         blocks.append({"type":"section", "text":{"type":"mrkdwn","text":text,"verbatim":True}})
         # Never interpolate contributor-provided PR titles into Slack markup.
         blocks.append({"type":"section", "text":{"type":"plain_text","text":row["title"][:200]}})

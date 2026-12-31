@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const stages = [
   ["ready", "Ready", "Needs a reviewer"],
   ["active", "In review", "Claimed or reviewed"],
-  ["waiting", "Waiting", "Awaiting bot clearance"],
+  ["waiting", "Waiting", "Checks or feedback"],
   ["held", "On hold", "Action needed"],
   ["reviewed", "Approved", "Human approval"]
 ];
@@ -35,10 +35,10 @@ function show(nodes) {
 $("modal").onclick = e => { if(e.target === $("modal")) $("modal").close(); };
 $("help").onclick = () => show([
   el("h2","How a PR reaches the queue"),
-  el("strong","1 · SpeculatorsBot checks the current commit"),
-  el("p","Only an explicit success from SpeculatorsBot on this PR and commit can unlock review. A comment alone leaves it waiting. Drafts stay off the board."),
-  el("strong","2 · The board checks readiness"),
-  el("p","Missing human attestation, bot failures, failed checks, conflicts or requested changes put a PR on hold. Check status covers selected CI jobs, not merge eligibility."),
+  el("strong","1 · Look for outstanding feedback"),
+  el("p","Open SpeculatorsBot threads block review. If the current review has only inline findings and every thread is resolved, it can enter the queue. Unclear review text stays in Waiting."),
+  el("strong","2 · Give the bot time to review"),
+  el("p","Without a visible review, green PRs can qualify after 24 hours. Inferred means the board found no visible blocker. It does not indicate bot approval. Code needs a quality or Buildkite success. A documentation build counts for docs-only changes. Limited means the visible checks are insufficient."),
   el("strong","3 · Maintainers pick up the work"),
   el("p","Priority runs from P0 to P3 using labels, wait time, size and checks. Owners come from the base branch’s CODEOWNERS, excluding the author. Assign yourself on GitHub to claim a PR. An owner review on this commit also moves it into review."),
   el("p","All changes happen on GitHub. The board refreshes from scheduled snapshots."),
@@ -47,7 +47,8 @@ $("help").onclick = () => show([
 function details(p) {
   const nodes = [el("span","#"+p.number+"  ·  @"+p.author,"meta"), el("h2",p.title),
     el("strong",stages.find(s=>s[0]===p.stage)[1]+(p.priority===null?"":" · P"+p.priority)),
-    el("p",p.reason+(p.passed?" · Cleared "+format.format(new Date(p.passed)):"")),
+    el("p",p.reason),
+    ...(p.basis?[el("strong",p.basis),el("p",p.basis==="Inferred"?"Green checks and a 24-hour wait. No explicit bot approval.":"The bot’s inline threads have been resolved.")]:[]),
     el("strong","Code owners"),el("p",users(p.owners)||"No other matching owner. Needs team triage.")];
   if(p.claimed.length) nodes.push(el("strong","Assigned or reviewed by"),el("p",users(p.claimed)));
   nodes.push(el("strong","Current commit · "+p.head.slice(0,8)),
@@ -65,10 +66,13 @@ function row(p) {
   subject.append(title,meta);
   const badge=el("div");
   const tag=p.priority===null ? p.reason : "P"+p.priority+" · "+(p.stage==="ready"?"Ready":"In review");
-  const style=p.priority!==null ? "p"+p.priority : p.reason==="Bot commented"?"commented":p.stage;
+  const style=p.priority!==null ? "p"+p.priority : p.stage;
   badge.append(el("span",tag,"badge "+style));
   badge.title=p.reason;
-  if(p.priority!==null) badge.append(el("small",p.reason,"explain"));
+  if(p.priority!==null) {
+    badge.append(el("small",p.basis,"basis"));
+    badge.append(el("small",p.reason,"explain"));
+  }
   const owners=el("div",undefined,"people");
   const first=p.owners.includes($("owner").value)?$("owner").value:p.owners[0];
   owners.append(el("span",first?"@"+first:"Unassigned"));
@@ -99,13 +103,14 @@ function render() {
   if(sort==="new"||sort==="old") items.sort((a,b)=>(sort==="new"?-1:1)*(a.number-b.number));
   $("sort").options[0].textContent=["ready","active"].includes(stage)?"Priority first":"Default order";
   $("statusLabel").textContent=["ready","active"].includes(stage)?"Priority":"Status";
-  $("notice").hidden=stage!=="waiting";
-  $("notice").textContent="These PRs are outside the review queue. A bot comment alone doesn’t clear a PR for human review.";
+  const inferred=inStage.some(p=>p.basis==="Inferred");
+  $("notice").hidden=stage!=="waiting"&&!inferred;
+  $("notice").textContent=inferred?"Inferred PRs have green checks and have waited at least 24 hours. Bot approval remains unconfirmed.":"Waiting for green checks, the 24-hour window, or clarification of previous feedback.";
   $("rows").replaceChildren(...items.slice(0,limit).map(row));
   if(!items.length) {
     const box=el("div",undefined,"empty");
     box.append(el("h2",inStage.length?"No matches":stage==="ready"?"No PRs ready for review":"No PRs in this stage"),
-      el("p",inStage.length?"Try another search or reset the filters.":stage==="ready"?"A PR needs an explicit bot pass on its latest commit.":"Check another stage or come back later."));
+      el("p",inStage.length?"Try another search or reset the filters.":stage==="ready"?"Check Waiting for outstanding checks and review windows.":"Check another stage or come back later."));
     $("rows").append(box);
   }
   $("total").textContent=Math.min(limit,items.length)+" of "+items.length+" PRs";
@@ -125,7 +130,7 @@ async function refresh(){
     rows=data.rows; generated=data.generated;
     const n=rows.filter(p=>p.stage==="ready").length;
     $("summary").textContent=rows.length+" open non-draft PRs · "+n+" ready for a maintainer";
-    if(!stage) stage=n?"ready":rows.some(p=>p.stage==="active")?"active":rows[0]?.stage||"waiting";
+    if(!stage) stage=stages.find(([key])=>rows.some(p=>p.stage===key))?.[0]||"waiting";
     const selected=$("owner").value, owners=[...new Set(rows.flatMap(p=>p.owners))].sort((a,b)=>a.localeCompare(b));
     $("owner").replaceChildren(new Option("All code owners",""),new Option("Unassigned","-"),...owners.map(o=>new Option("@"+o,o)));
     if(selected==="-"||owners.includes(selected)) $("owner").value=selected;
