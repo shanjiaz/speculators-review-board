@@ -68,8 +68,10 @@ function row(p) {
   const style=p.priority!==null ? "p"+p.priority : p.reason==="Bot commented"?"commented":p.stage;
   badge.append(el("span",tag,"badge "+style));
   badge.title=p.reason;
+  if(p.priority!==null) badge.append(el("small",p.reason,"explain"));
   const owners=el("div",undefined,"people");
-  owners.append(el("span",p.owners.length?"@"+p.owners[0]:"Unassigned"));
+  const first=p.owners.includes($("owner").value)?$("owner").value:p.owners[0];
+  owners.append(el("span",first?"@"+first:"Unassigned"));
   if(p.owners.length>1) owners.append(el("b","+"+(p.owners.length-1)));
   owners.title=users(p.owners);
   const opened=el("span",age(p.opened),"age");

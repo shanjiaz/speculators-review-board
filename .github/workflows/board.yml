@@ -42,3 +42,39 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
+  urgent:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.ENABLE_URGENT_SLACK == 'true')
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: snapshot
+      - run: |
+          mkdir site
+          tar -xf snapshot/artifact.tar -C site ./board.json
+          python3 -c "import json,notify; print(len(notify.select(json.load(open('site/board.json'))['rows'], [])), 'eligible for high-priority alerts')"
+
+      - uses: actions/cache/restore@v4
+        if: github.event_name == 'schedule'
+        with:
+          path: .receipts
+          key: sent-${{ github.run_id }}
+          restore-keys: sent-
+      - id: notify
+        if: github.event_name == 'schedule'
+        run: python3 notify.py
+        env:
+          URGENT_SLACK_WEBHOOK: ${{ secrets.URGENT_SLACK_WEBHOOK }}
+          SLACK_IDS: ${{ secrets.SLACK_IDS }}
+      - if: steps.notify.outputs.sent == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .receipts
+          key: sent-${{ github.run_id }}

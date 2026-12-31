@@ -4,3 +4,4 @@ site/
 .env
 .venv/
 .DS_Store
+.receipts/

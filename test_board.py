@@ -74,3 +74,28 @@ class QueueTest(unittest.TestCase):
     def test_rank(self):
         self.assertEqual(rank({"p0"},0,20,"Passing")[0],0)
         self.assertEqual(rank({"documentation"},8,20,"Passing")[0],1)
+
+    def test_runner_contract(self):
+        import report
+        for result, stage in [("started","waiting"), ("findings","held"), ("error","held"), ("clean","ready")]:
+            status = report.payload(3, "a"*40, result)
+            self.assertEqual(status["state"], {"started":"pending","findings":"failure","error":"error","clean":"success"}[result])
+            self.gate.update(status)
+            self.gate["state"] = status["state"].upper()  # GraphQL enum
+            self.assertEqual(self.row()["stage"],stage)
+        with self.assertRaises(ValueError):
+            report.payload(3,"short","clean")
+
+    def test_slack(self):
+        import notify
+        r = self.row()
+        self.assertEqual(notify.select([r],[]),[])
+        r.update(priority=0, title="<!channel> <@U12345678>")
+        self.assertEqual(notify.select([r],[]),[r])
+        self.assertEqual(notify.select([r],[notify.key(r)]),[])
+        blocks = notify.message([r,r],{"bob":"U12345678"})["blocks"]
+        formatted = "".join(b["text"]["text"] for b in blocks if b["text"]["type"]=="mrkdwn")
+        self.assertNotIn("<!channel>",formatted)
+        self.assertEqual(formatted.count("<@U12345678>"),1)
+        r["stage"]="active"
+        self.assertFalse(notify.select([r],[]))
