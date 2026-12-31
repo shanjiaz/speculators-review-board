@@ -1,0 +1,1 @@
+The [Speculators project](https://github.com/vllm-project/speculators/tree/f21059e52f235ad72b426001b6ae6f3973dd0596/docs/assets/branding) supplies both images. The board uses the original light-background logo from the project README and the favicon from its documentation. The upstream license is included alongside the assets.

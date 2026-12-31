@@ -27,6 +27,7 @@ Use Python 3.11+, Git, and an authenticated GitHub CLI. Run the following from t
 python3 -m unittest
 python3 board.py
 cp index.html board.css board.js site/
+cp -R branding site/
 python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 ```
 

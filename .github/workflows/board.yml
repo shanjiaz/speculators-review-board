@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 board.py
           cp board.css board.js site/
+          cp -R branding site/
           sed -E "s/(board[.](css|js))/\1?v=$GITHUB_SHA/g" index.html > site/index.html
         env:
           GH_TOKEN: ${{ github.token }}
