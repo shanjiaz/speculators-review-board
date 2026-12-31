@@ -1,0 +1,33 @@
+query Board($cursor: String) {
+  repository(owner:"vllm-project", name:"speculators") {
+    isPrivate
+    pullRequests(first:25, states:OPEN, after:$cursor, orderBy:{field:CREATED_AT, direction:DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title body isDraft createdAt updatedAt headRefOid baseRefOid
+        mergeable reviewDecision additions deletions changedFiles
+        author { login }
+        labels(first:40) { nodes { name } }
+        assignees(first:20) { nodes { login } }
+        files(first:100) { nodes { path } pageInfo { hasNextPage endCursor } }
+        latestReviews(first:50) { nodes {
+          author { login ... on User { databaseId } }
+          state submittedAt commit { oid }
+        } }
+        commits(last:1) { nodes { commit {
+          oid
+          status { gate: context(name:"SpeculatorsBot / Review") {
+            context state description createdAt creator { login ... on User { databaseId } }
+          } }
+          statusCheckRollup { contexts(first:60) {
+            pageInfo { hasNextPage }
+            nodes {
+              ... on CheckRun { name conclusion status }
+              ... on StatusContext { context state }
+            }
+          } }
+        } } }
+      }
+    }
+  }
+}

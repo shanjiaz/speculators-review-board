@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Speculators · Review board</title>
+<link rel="stylesheet" href="board.css"><script src="board.js" defer></script>
+<header><div class="wrap bar">
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#123d38"/><path d="M7 22 15 9h6l-8 13zm8 5 12-18h3L19 27z" fill="#a2f6c5"/><path d="M22 27 29 16v11z" fill="white"/></svg>Speculators <span>/</span> <small>Review board</small></div>
+  <nav><button id="help">How it works</button><a class="repo" href="https://github.com/vllm-project/speculators/pulls">GitHub ↗</a></nav>
+</div></header>
+<main class="wrap">
+  <div class="intro"><div><h1>Review queue</h1><p id="summary">Loading live pull requests…</p></div>
+  <button id="sync" title="Reload the latest published snapshot">↻ &nbsp;<span id="stamp">Refresh</span></button></div>
+  <div id="stages" aria-label="Filter by review stage"></div>
+  <section id="panel" hidden>
+    <div class="tools">
+      <label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="q" placeholder="Find a PR, author or number" aria-label="Search pull requests"></label>
+      <select id="owner" aria-label="Code owner"><option value="">All code owners</option></select>
+      <select id="ci" aria-label="Checks"><option value="">All checks</option><option>Passing</option><option>Running</option><option>Failing</option><option>Unknown</option></select>
+      <select id="sort" aria-label="Sort by"><option value="default">Priority first</option><option value="new">Newest</option><option value="old">Oldest</option><option value="small">Smallest diff</option></select>
+    </div>
+    <div id="notice" hidden></div>
+    <div class="grid labels"><span>Pull request</span><span id="statusLabel">Status</span><span>Code owners</span><span>Checks</span><span>Opened</span></div>
+    <div id="rows"></div>
+    <div class="end"><span id="total" aria-live="polite"></span><button id="more" hidden>Show more ↓</button><button id="reset">Reset filters</button></div>
+  </section>
+  <footer>Public GitHub data · Refresh scheduled every 15 minutes · Times in Boston
+    <a href="https://github.com/shanjiaz/speculators-review-board">Board source ↗</a></footer>
+</main>
+<dialog id="modal"><form method="dialog"><button aria-label="Close" class="cross">×</button></form><div id="detail"></div></dialog>
+</html>
